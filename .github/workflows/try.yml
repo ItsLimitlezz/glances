@@ -1,0 +1,18 @@
+name: try
+on:
+  push:
+    branches: ['try/**']
+permissions:
+  contents: read
+jobs:
+  reuse:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v6
+        with: {path: new}
+      - uses: actions/checkout@v6
+        with: {path: old, ref: develop}
+      - run: |
+          python3 -m venv v && v/bin/pip install -q psutil requests jinja2 shtab
+          for v in old new old new; do timeout 60 v/bin/python new/reuse.py $v; done
