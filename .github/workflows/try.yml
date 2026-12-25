@@ -5,30 +5,26 @@ on:
 permissions:
   contents: read
 jobs:
-  speed:
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-24.04, macos-15, windows-2025]
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 20
+  docker:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v6
         with: {path: new}
       - uses: actions/checkout@v6
         with: {path: old, ref: develop}
-      - uses: actions/setup-python@v6
-        with: {python-version: '3.13'}
-      - run: python -m pip install -q psutil requests jinja2 shtab pytest pytest-asyncio
-      - name: as a user
-        shell: bash
-        run: for i in 1 2 3; do python new/bench.py old; python new/bench.py new; done
-      - name: as root
-        if: runner.os != 'Windows'
-        run: for i in 1 2 3; do sudo "$(which python)" new/bench.py old; sudo "$(which python)" new/bench.py new; done
-      - name: hidden kernel threads
-        if: runner.os == 'Linux'
-        run: for i in 1 2 3; do python new/bench.py old hide; python new/bench.py new hide; done
-      - name: tests of the process list
-        working-directory: new
-        run: python -m pytest -q tests/test_processes_cache.py tests/test_processes_sort_order.py tests/test_processes_extended.py
+      - name: image
+        run: |
+          printf 'FROM python:3.13-slim\nRUN pip install -q psutil requests jinja2 shtab\n' | docker build -q -t box -
+          docker info --format '{{.SecurityOptions}}'
+      - name: in a container with the processes of the host
+        run: for i in 1 2 3; do for v in old new; do docker run --rm --pid host -v "$PWD:/w:ro" -w /w box python new/bench.py $v; done; done
+      - name: many kernel threads
+        run: |
+          sudo apt-get install -y -q "linux-modules-extra-$(uname -r)" >/dev/null 2>&1 || true
+          sudo modprobe scsi_debug add_host=700 dev_size_mb=1 no_lun_0=1 max_luns=1 || sudo modprobe scsi_debug add_host=300
+          sleep 5; ls /proc | grep -c '^[0-9]'; ps -e -o comm | grep -E '^(scsi|kworker/R-scsi)' | sed 's/[0-9]*$//' | sort | uniq -c
+      - name: in a container, many kernel threads
+        run: for i in 1 2 3; do for v in old new; do docker run --rm --pid host -v "$PWD:/w:ro" -w /w box python new/bench.py $v; done; done
+      - name: in a container, many kernel threads, hidden
+        run: for i in 1 2; do for v in old new; do docker run --rm --pid host -v "$PWD:/w:ro" -w /w box python new/bench.py $v hide; done; done
