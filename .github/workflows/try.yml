@@ -8,23 +8,26 @@ jobs:
   docker:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        threads: [normal, many]
+        mode: [show, hide]
+    name: ${{ matrix.threads }} ${{ matrix.mode }}
     steps:
       - uses: actions/checkout@v6
         with: {path: new}
       - uses: actions/checkout@v6
         with: {path: old, ref: develop}
       - name: image
-        run: |
-          printf 'FROM python:3.13-slim\nRUN pip install -q psutil requests jinja2 shtab\n' | docker build -q -t box -
-          docker info --format '{{.SecurityOptions}}'
-      - name: in a container with the processes of the host
-        run: for i in 1 2 3; do for v in old new; do docker run --rm --pid host -v "$PWD:/w:ro" -w /w box python new/bench.py $v; done; done
+        run: printf 'FROM python:3.13-slim\nRUN pip install -q psutil requests jinja2 shtab\n' | docker build -q -t box -
       - name: many kernel threads
+        if: matrix.threads == 'many'
         run: |
           sudo apt-get install -y -q "linux-modules-extra-$(uname -r)" >/dev/null 2>&1 || true
-          sudo modprobe scsi_debug add_host=700 dev_size_mb=1 no_lun_0=1 max_luns=1 || sudo modprobe scsi_debug add_host=300
-          sleep 5; ls /proc | grep -c '^[0-9]'; ps -e -o comm | grep -E '^(scsi|kworker/R-scsi)' | sed 's/[0-9]*$//' | sort | uniq -c
-      - name: in a container, many kernel threads
-        run: for i in 1 2 3; do for v in old new; do docker run --rm --pid host -v "$PWD:/w:ro" -w /w box python new/bench.py $v; done; done
-      - name: in a container, many kernel threads, hidden
-        run: for i in 1 2; do for v in old new; do docker run --rm --pid host -v "$PWD:/w:ro" -w /w box python new/bench.py $v hide; done; done
+          sudo modprobe scsi_debug add_host=700 dev_size_mb=1 no_lun_0=1 max_luns=1
+          sleep 5; ls /proc | grep -c '^[0-9]'
+      - name: one collection
+        run: for i in 1 2 3; do for v in old new; do docker run --rm --pid host -v "$PWD:/w:ro" -w /w box python new/bench3.py $v ${{ matrix.mode }}; done; done
+      - name: the whole program
+        run: for i in 1 2; do for v in old new; do echo "$v"; docker run --rm --pid host -e TERM=xterm-256color -e LANG=C.UTF-8 -v "$PWD:/w:ro" -w /w/$v box python /w/new/cpu.py 0 12 2 ${{ matrix.mode == 'hide' && '--hide-kernel-threads' || '' }}; done; done
