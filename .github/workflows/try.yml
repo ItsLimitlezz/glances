@@ -1,0 +1,42 @@
+name: try
+on:
+  push:
+    branches: ['try/**']
+permissions:
+  contents: read
+jobs:
+  reuse:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v6
+        with: {path: new}
+      - uses: actions/checkout@v6
+        with: {path: old, ref: develop}
+      - run: |
+          python3 -m venv v && v/bin/pip install -q psutil requests jinja2 shtab
+          for v in old new old new; do timeout 60 v/bin/python new/five/reuse.py $v; done
+          sudo sysctl -w kernel.pid_max=1200; timeout 100 v/bin/python new/five/same.py new 60
+          cp -r new broken; cp new/five/broken-processes.py broken/glances/processes.py; echo 'control: a broken version'; timeout 60 v/bin/python new/five/same.py broken 15 | tail -4
+  measure:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        kind: [normal, kernel, user]
+    name: measure ${{ matrix.kind }}
+    steps:
+      - uses: actions/checkout@v6
+        with: {path: new}
+      - uses: actions/checkout@v6
+        with: {path: old, ref: develop}
+      - run: cp -r new stat && cp new/five/stat-processes.py stat/glances/processes.py && printf 'FROM python:3.13-slim\nRUN pip install -q psutil requests jinja2 shtab\n' | docker build -q -t box -
+      - name: many kernel threads
+        if: matrix.kind == 'kernel'
+        run: |
+          sudo apt-get install -y -q "linux-modules-extra-$(uname -r)" >/dev/null 2>&1 || true
+          sudo modprobe scsi_debug add_host=700 dev_size_mb=1 no_lun_0=1 max_luns=1
+          sleep 5; ls /proc | grep -c '^[0-9]'
+      - name: one collection
+        run: for i in 1 2 3; do for v in old new stat; do docker run --rm --pid host -v "$PWD:/w:ro" -w /w box python new/five/user.py ${{ matrix.kind == 'user' && 1000 || 0 }} python new/five/bench3.py $v; done; done
